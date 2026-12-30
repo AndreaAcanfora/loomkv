@@ -3,6 +3,9 @@ WORKDIR /src
 COPY pom.xml .
 RUN mvn -B -q dependency:go-offline
 COPY src src
+# Set by the release workflow (a tag such as v1.2.3); empty keeps the version in the POM.
+ARG VERSION
+RUN if [ -n "$VERSION" ]; then mvn -B -q versions:set -DnewVersion="${VERSION#v}" -DgenerateBackupPoms=false; fi
 RUN mvn -B -q package -DskipTests
 
 FROM eclipse-temurin:25-jre
