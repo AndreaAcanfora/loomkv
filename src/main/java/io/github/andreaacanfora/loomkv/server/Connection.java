@@ -18,6 +18,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -40,6 +41,7 @@ final class Connection implements Runnable {
     private volatile Thread pusher;
     private volatile String name = "";
     private volatile boolean closed;
+    private final AtomicBoolean released = new AtomicBoolean();
 
     Connection(Server server, Socket socket, long id) throws IOException {
         this.server = server;
@@ -210,10 +212,11 @@ final class Connection implements Runnable {
     }
 
     void close() {
-        if (closed && socket.isClosed()) {
+        closed = true;
+        // Not the same as closed: QUIT sets that, and the socket is already closed when run() gets here.
+        if (!released.compareAndSet(false, true)) {
             return;
         }
-        closed = true;
         for (Bytes channel : List.copyOf(subscriptions)) {
             server.pubSub().unsubscribe(this, channel);
         }

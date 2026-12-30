@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.charset.StandardCharsets;
+import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -215,4 +217,21 @@ class ServerIT {
             assertEquals(List.of("*2", "$4", "pong", "$0", ""), lines.subList(7, 12));
         }
     }
+    @Test
+    void quitReleasesTheClientAndItsSubscriptions() throws Exception {
+        try (Socket socket = new Socket("127.0.0.1", server.port())) {
+            socket.setSoTimeout(5000);
+            socket.getOutputStream().write("SUBSCRIBE news\r\nQUIT\r\n".getBytes(StandardCharsets.US_ASCII));
+            socket.getInputStream().readAllBytes(); // until the server closes the connection
+        }
+        try (Jedis jedis = new Jedis("127.0.0.1", server.port())) {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!jedis.info().contains("connected_clients:1\r") && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertTrue(jedis.info().contains("connected_clients:1\r"), jedis.info());
+            assertEquals(0, jedis.publish("news", "anyone?"));
+        }
+    }
+
 }
