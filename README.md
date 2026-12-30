@@ -129,7 +129,8 @@ socket ──▶ RespReader ──▶ Commands.execute ──▶ RespWriter ─�
 - **Expiry, lazy and active.** An expired key is deleted when someone touches it, and a background virtual thread
   removes due keys ten times a second from a priority queue, a bounded amount per tick so it never stalls the server.
 - **Persistence you can trust.** The AOF stores write commands in RESP. Relative times are rewritten as absolute
-  ones (`EXPIRE k 10` is logged as `PEXPIREAT k <timestamp>`), so a replay a day later gives the same result. If the
+  ones (`EXPIRE k 10` is logged as `PEXPIREAT k <timestamp>`) and an expired key is logged as a `DEL`, while nothing
+  expires during the replay itself, so a replay a day later gives the same result. If the
   process died in the middle of a write, the incomplete tail is cut off on startup instead of corrupting the file.
 - **Slow subscribers can't stall publishers.** `PUBLISH` only enqueues; each subscriber writes on its own virtual
   thread and is disconnected if it falls 10,000 messages behind (Redis does the same with its output buffer limit).
@@ -145,7 +146,7 @@ src/main/java/io/github/andreaacanfora/loomkv/
 ## Tests
 
 ```bash
-mvn verify    # 30 tests, about 15 seconds
+mvn verify    # 32 tests, about 15 seconds
 ```
 
 Unit tests cover the protocol, glob matching, expiry with a manual clock and every command's replies (including the

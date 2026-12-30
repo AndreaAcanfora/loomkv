@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -23,6 +24,8 @@ public final class Database {
     private final ReentrantLock lock = new ReentrantLock();
     private final Clock clock;
     private long expiredKeys;
+    private boolean loading;
+    private Consumer<Bytes> onExpired = _ -> {};
 
     public Database(Clock clock) {
         this.clock = clock;
@@ -71,6 +74,29 @@ public final class Database {
         }
     }
 
+    /**
+     * While a log is being replayed nothing expires: each command has to find the keys it found when it first
+     * ran, and the log says when they went away. Keys that are overdue at the end expire as usual.
+     */
+    public void loading(boolean loading) {
+        lock.lock();
+        try {
+            this.loading = loading;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Called, under the lock, for every key removed because its deadline passed. */
+    public void onExpired(Consumer<Bytes> listener) {
+        lock.lock();
+        try {
+            onExpired = listener;
+        } finally {
+            lock.unlock();
+        }
+    }
+
     public long now() {
         return clock.millis();
     }
@@ -78,9 +104,10 @@ public final class Database {
     /** The live entry for a key, deleting it first if it has expired. Caller holds the lock. */
     public Entry entry(Bytes key) {
         Entry entry = entries.get(key);
-        if (entry != null && entry.expiresAt != 0 && entry.expiresAt <= now()) {
+        if (entry != null && !loading && entry.expiresAt != 0 && entry.expiresAt <= now()) {
             entries.remove(key);
             expiredKeys++;
+            onExpired.accept(key);
             return null;
         }
         return entry;
@@ -138,12 +165,13 @@ public final class Database {
         if (entry == null) {
             return false;
         }
-        if (epochMillis <= now()) {
+        if (!loading && epochMillis <= now()) {
             entries.remove(key);
+            onExpired.accept(key);
             return true;
         }
-        entry.expiresAt = epochMillis;
-        deadlines.add(new Deadline(epochMillis, key));
+        entry.expiresAt = Math.max(1, epochMillis); // 0 means "never"
+        deadlines.add(new Deadline(entry.expiresAt, key));
         return true;
     }
 
@@ -207,6 +235,7 @@ public final class Database {
                     entries.remove(due.key());
                     expiredKeys++;
                     removed++;
+                    onExpired.accept(due.key());
                 }
             }
             return removed;

@@ -184,6 +184,46 @@ class ServerIT {
     }
 
     @Test
+    void replayingAfterKeysExpiredGivesTheSameData() throws Exception {
+        server.close();
+        Path aof = dir.resolve("expiry.aof");
+        Server.Options options = new Server.Options("127.0.0.1", 0, aof, AppendOnlyFile.Fsync.ALWAYS);
+        server = new Server(options).start();
+        try (Jedis jedis = client()) {
+            // Modified while alive, then expired: must not come back without a TTL.
+            jedis.psetex("counter", 300, "5");
+            jedis.incr("counter");
+            jedis.psetex("text", 300, "a");
+            jedis.append("text", "b");
+            // Expired (untouched or read) and then created again: must not inherit the old value.
+            jedis.psetex("again", 300, "5");
+            jedis.psetex("type", 300, "string");
+            // Deadlines already in the past delete at once.
+            jedis.set("zero", "5");
+            jedis.expire("zero", 0);
+            jedis.incr("zero");
+            jedis.set("past", "5");
+            jedis.set("past", "6", SetParams.setParams().exAt(1));
+            jedis.incr("past");
+            Thread.sleep(400);
+            assertEquals(1, jedis.incr("again"));
+            jedis.rpush("type", "item");
+        }
+        server.close();
+
+        server = new Server(options).start();
+        try (Jedis jedis = client()) {
+            assertNull(jedis.get("counter"));
+            assertNull(jedis.get("text"));
+            assertEquals("1", jedis.get("again"));
+            assertEquals(-1, jedis.ttl("again"));
+            assertEquals(List.of("item"), jedis.lrange("type", 0, -1));
+            assertEquals("1", jedis.get("zero"));
+            assertEquals("1", jedis.get("past"));
+        }
+    }
+
+    @Test
     void anIncompleteWriteAtTheEndOfTheFileIsCutOff() throws Exception {
         server.close();
         Path aof = dir.resolve("crash.aof");

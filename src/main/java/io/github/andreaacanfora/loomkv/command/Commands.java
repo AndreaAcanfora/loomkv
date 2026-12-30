@@ -277,6 +277,10 @@ public final class Commands {
             ctx.db().put(key, new StringValue(data));
             if (expiresAt != 0) {
                 ctx.db().expireAt(key, expiresAt);
+                if (!ctx.db().exists(key)) {
+                    ctx.propagateNothing(); // already overdue: it was logged as a DEL
+                    return get ? previous : RespValue.OK;
+                }
                 ctx.propagate(ascii("SET"), key.bytes(), data, ascii("PXAT"), number(expiresAt));
             } else {
                 ctx.propagate(ascii("SET"), key.bytes(), data);
@@ -457,8 +461,8 @@ public final class Commands {
         }
         Bytes key = ctx.key(1);
         boolean found = ctx.db().expireAt(key, at);
-        if (!found) {
-            ctx.propagateNothing();
+        if (!found || !ctx.db().exists(key)) {
+            ctx.propagateNothing(); // nothing to do, or deleted right away and logged as a DEL
         } else {
             ctx.propagate(ascii("PEXPIREAT"), key.bytes(), number(at));
         }

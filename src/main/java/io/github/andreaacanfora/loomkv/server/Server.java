@@ -7,10 +7,12 @@ import io.github.andreaacanfora.loomkv.store.Bytes;
 import io.github.andreaacanfora.loomkv.store.Database;
 import java.io.Closeable;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -55,11 +57,15 @@ public final class Server implements Broker, Closeable {
     /** Replays the AOF, binds the port and starts accepting. Returns once the server is listening. */
     public Server start() throws IOException {
         if (options.aof() != null) {
+            database.loading(true);
             var result = AppendOnlyFile.replay(options.aof(),
                     command -> commands.execute(new Context(database, this, command), null));
+            database.loading(false);
             replayed = result.commands();
             truncatedBytes = result.truncatedBytes();
             aof = new AppendOnlyFile(options.aof(), options.fsync());
+            // Like Redis, log expirations as DEL so that a replay removes the key at the same point.
+            database.onExpired(key -> persist(List.of("DEL".getBytes(StandardCharsets.US_ASCII), key.bytes())));
         }
         listener = new ServerSocket();
         listener.setReuseAddress(true);
@@ -95,7 +101,11 @@ public final class Server implements Broker, Closeable {
             } catch (InterruptedException e) {
                 return;
             }
-            database.expireDue(1000);
+            try {
+                database.expireDue(1000);
+            } catch (UncheckedIOException e) {
+                System.err.println("loomkv: " + e.getMessage());
+            }
         }
     }
 
@@ -195,6 +205,7 @@ public final class Server implements Broker, Closeable {
             // Under the lock, so no command is half-written when the file closes.
             database.lock().lock();
             try {
+                database.onExpired(_ -> {});
                 aof.close();
             } finally {
                 database.lock().unlock();
